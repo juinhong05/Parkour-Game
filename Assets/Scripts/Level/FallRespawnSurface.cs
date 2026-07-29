@@ -22,12 +22,53 @@ public class FallRespawnSurface : MonoBehaviour
 
     public void RespawnPlayerFromSurface(PlayerMovement player)
     {
-        if (player == null || RespawnManager.Instance == null || Time.time < nextRespawnTime)
+        if (player == null || RespawnManager.Instance == null || Time.unscaledTime < nextRespawnTime)
         {
             return;
         }
 
-        nextRespawnTime = Time.time + respawnCooldown;
+        nextRespawnTime = Time.unscaledTime + respawnCooldown;
         RespawnManager.Instance.RespawnPlayer();
+    }
+
+    private void OnTriggerEnter(Collider other)
+    {
+        TryRespawn(other);
+    }
+
+    private void OnTriggerStay(Collider other)
+    {
+        TryRespawn(other);
+    }
+
+    private void OnCollisionEnter(Collision collision)
+    {
+        if (collision != null)
+        {
+            TryRespawn(collision.collider);
+        }
+    }
+
+    private void OnCollisionStay(Collision collision)
+    {
+        if (collision != null)
+        {
+            TryRespawn(collision.collider);
+        }
+    }
+
+    private void TryRespawn(Collider other)
+    {
+        if (other == null)
+        {
+            return;
+        }
+
+        if (!other.TryGetComponent(out PlayerMovement player))
+        {
+            player = other.GetComponentInParent<PlayerMovement>();
+        }
+
+        RespawnPlayerFromSurface(player);
     }
 }

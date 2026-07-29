@@ -5153,8 +5153,8 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::CourseStart
   gameManager: {fileID: 0}
-  levelNumber: 0
-  startOnlyOnce: 1
+  levelNumber: 1
+  startOnlyOnce: 0
 --- !u!54 &967868300
 Rigidbody:
   m_ObjectHideFlags: 0
@@ -10561,6 +10561,7 @@ MonoBehaviour:
   instructionsPanel: {fileID: 0}
   completionPanel: {fileID: 0}
   settingsPanel: {fileID: 0}
+  totalLevels: 3
   levelStartPoints: []
   maxLivesPerLevel: 3
   levelText: {fileID: 0}
@@ -10572,7 +10573,7 @@ MonoBehaviour:
   newBestText: {fileID: 0}
   nextLevelButton: {fileID: 0}
   nextLevelButtonText: {fileID: 0}
-  showMainMenuOnStart: 0
+  showMainMenuOnStart: 1
 --- !u!114 &1954840809
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -10604,7 +10605,9 @@ MonoBehaviour:
   player: {fileID: 1316156878}
   startSpawnPoint: {fileID: 2082923786}
   fallY: -2.5
-  respawnDelay: 0.05
+  respawnCooldown: 0.45
+  levelRestartCooldown: 0.9
+  checkpointCatchupDistance: 4
   respawnEffectPrefab: {fileID: 0}
 --- !u!1 &1963532568
 GameObject:
@@ -11453,7 +11456,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::FinishArea
   gameManager: {fileID: 0}
-  levelNumber: 0
+  levelNumber: 1
   finishEffectPrefab: {fileID: 0}
   finishSound: {fileID: 0}
 --- !u!54 &2067080085

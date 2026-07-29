@@ -98,7 +98,8 @@ public class FirstPersonCamera : MonoBehaviour
 
         if (lockCursorOnStart)
         {
-            SetCursorLocked(true);
+            bool menuOwnsCursor = GameManager.Instance != null && (GameManager.Instance.IsInMainMenu || GameManager.Instance.CourseIsComplete);
+            SetCursorLocked(!menuOwnsCursor);
         }
     }
 
@@ -112,6 +113,12 @@ public class FirstPersonCamera : MonoBehaviour
 
     private void Update()
     {
+        if (GameManager.Instance != null && (GameManager.Instance.IsInMainMenu || GameManager.Instance.CourseIsComplete))
+        {
+            SetCursorLocked(false);
+            return;
+        }
+
         if (Time.timeScale <= 0f || targetRoot == null)
         {
             return;
@@ -203,6 +210,24 @@ public class FirstPersonCamera : MonoBehaviour
 
         yaw = targetRoot.eulerAngles.y;
         pitch = 0f;
+    }
+
+    public void SnapToTargetPositionAndRotation()
+    {
+        if (targetRoot == null)
+        {
+            return;
+        }
+
+        SnapToTargetRotation();
+        currentEyeHeight = playerMovement != null && (playerMovement.IsCrouching || playerMovement.IsSliding)
+            ? crouchingEyeHeight
+            : standingEyeHeight;
+        bobTimer = 0f;
+        shakeTimer = 0f;
+
+        Vector3 eyePosition = targetRoot.position + Vector3.up * currentEyeHeight;
+        transform.SetPositionAndRotation(eyePosition, Quaternion.Euler(pitch, yaw, 0f));
     }
 
     private Vector3 CalculateHeadBob()

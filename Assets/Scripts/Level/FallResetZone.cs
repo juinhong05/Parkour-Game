@@ -16,6 +16,16 @@ public class FallResetZone : MonoBehaviour
 
     private void OnTriggerEnter(Collider other)
     {
+        TryRespawn(other);
+    }
+
+    private void OnTriggerStay(Collider other)
+    {
+        TryRespawn(other);
+    }
+
+    private static void TryRespawn(Collider other)
+    {
         if (!other.TryGetComponent(out PlayerMovement player))
         {
             player = other.GetComponentInParent<PlayerMovement>();

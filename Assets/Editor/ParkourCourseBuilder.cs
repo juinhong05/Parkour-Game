@@ -230,7 +230,9 @@ public static class ParkourCourseBuilder
         SetObjectReference(respawnManager, "player", player);
         SetObjectReference(respawnManager, "startSpawnPoint", levelStarts[0]);
         SetFloat(respawnManager, "fallY", -2.5f);
-        SetFloat(respawnManager, "respawnDelay", 0.05f);
+        SetFloat(respawnManager, "respawnCooldown", 0.45f);
+        SetFloat(respawnManager, "levelRestartCooldown", 0.9f);
+        SetFloat(respawnManager, "checkpointCatchupDistance", 4f);
 
         GameTimer timer = systems.gameObject.AddComponent<GameTimer>();
         GameManager gameManager = systems.gameObject.AddComponent<GameManager>();
@@ -239,8 +241,9 @@ public static class ParkourCourseBuilder
         SetObjectReference(gameManager, "player", player);
         SetObjectReference(gameManager, "respawnManager", respawnManager);
         SetTransformArray(gameManager, "levelStartPoints", levelStarts);
+        SetInt(gameManager, "totalLevels", 3);
         SetInt(gameManager, "maxLivesPerLevel", 3);
-        SetBool(gameManager, "showMainMenuOnStart", false);
+        SetBool(gameManager, "showMainMenuOnStart", true);
         ClearGeneratedPopupReferences(gameManager);
     }
 
@@ -1276,15 +1279,18 @@ public static class ParkourCourseBuilder
         SetObjectReference(respawnManager, "player", player);
         SetObjectReference(respawnManager, "startSpawnPoint", levelStarts[0]);
         SetFloat(respawnManager, "fallY", -2.5f);
-        SetFloat(respawnManager, "respawnDelay", 0.05f);
+        SetFloat(respawnManager, "respawnCooldown", 0.45f);
+        SetFloat(respawnManager, "levelRestartCooldown", 0.9f);
+        SetFloat(respawnManager, "checkpointCatchupDistance", 4f);
 
         SetObjectReference(gameManager, "timer", timer);
         SetObjectReference(gameManager, "cameraController", cameraController);
         SetObjectReference(gameManager, "player", player);
         SetObjectReference(gameManager, "respawnManager", respawnManager);
         SetTransformArray(gameManager, "levelStartPoints", levelStarts);
+        SetInt(gameManager, "totalLevels", 3);
         SetInt(gameManager, "maxLivesPerLevel", 3);
-        SetBool(gameManager, "showMainMenuOnStart", false);
+        SetBool(gameManager, "showMainMenuOnStart", true);
     }
 
     private static void RepairLevelTriggers()
@@ -1424,7 +1430,9 @@ public static class ParkourCourseBuilder
         if (respawnManager != null)
         {
             SetFloat(respawnManager, "fallY", -2.5f);
-            SetFloat(respawnManager, "respawnDelay", 0.05f);
+            SetFloat(respawnManager, "respawnCooldown", 0.45f);
+            SetFloat(respawnManager, "levelRestartCooldown", 0.9f);
+            SetFloat(respawnManager, "checkpointCatchupDistance", 4f);
         }
 
         GameObject fallResetZone = GameObject.Find("Fall Reset Zone");

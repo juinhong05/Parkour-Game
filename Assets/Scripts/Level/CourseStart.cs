@@ -61,4 +61,12 @@ public class CourseStart : MonoBehaviour
     {
         hasStarted = false;
     }
+
+    public void Configure(GameManager manager, int level, bool onlyOnce)
+    {
+        gameManager = manager;
+        levelNumber = Mathf.Max(1, level);
+        startOnlyOnce = onlyOnce;
+        hasStarted = false;
+    }
 }

@@ -28,6 +28,15 @@ public class Checkpoint : MonoBehaviour
     public Vector3 SpawnPosition => spawnPoint != null ? spawnPoint.position : transform.position + Vector3.up;
     public Quaternion SpawnRotation => spawnPoint != null ? spawnPoint.rotation : transform.rotation;
 
+    public void Configure(int index, string displayName, Transform respawnPoint, Renderer[] renderers)
+    {
+        checkpointIndex = Mathf.Max(0, index);
+        checkpointName = string.IsNullOrWhiteSpace(displayName) ? $"Checkpoint {checkpointIndex:00}" : displayName;
+        spawnPoint = respawnPoint;
+        visualRenderers = renderers ?? GetComponentsInChildren<Renderer>();
+        SetActiveVisual(false);
+    }
+
     private void Reset()
     {
         Collider trigger = GetComponent<Collider>();
@@ -180,6 +189,11 @@ public class Checkpoint : MonoBehaviour
 
     public void SetActiveVisual(bool active)
     {
+        if (visualRenderers == null || visualRenderers.Length == 0)
+        {
+            visualRenderers = GetComponentsInChildren<Renderer>();
+        }
+
         Color color = active ? activeColor : inactiveColor;
         for (int i = 0; i < visualRenderers.Length; i++)
         {

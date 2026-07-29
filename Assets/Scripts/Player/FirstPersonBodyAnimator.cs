@@ -137,6 +137,14 @@ public class FirstPersonBodyAnimator : MonoBehaviour
         CacheBaseTransforms();
     }
 
+    public void ApplyRuntimeColors(Color skinColor, Color sleeveColor, Color shoeColor)
+    {
+        skinMaterial = CreateRuntimeMaterial("Runtime Skin Choice", skinColor);
+        sleeveMaterial = CreateRuntimeMaterial("Runtime Sleeve Choice", sleeveColor);
+        shoeMaterial = CreateRuntimeMaterial("Runtime Shoe Choice", shoeColor);
+        CreateOrRefreshRig();
+    }
+
     private void TickProceduralAnimation()
     {
         float speed = movement != null ? movement.CurrentPlanarSpeed : 0f;

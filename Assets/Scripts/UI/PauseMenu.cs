@@ -76,6 +76,16 @@ public class PauseMenu : MonoBehaviour
     public void Restart()
     {
         Time.timeScale = 1f;
+        IsPaused = false;
+        SetPanel(pausePanel, false);
+        SetPanel(settingsPanel, false);
+
+        if (gameManager != null)
+        {
+            gameManager.RestartLevel();
+            return;
+        }
+
         Scene activeScene = SceneManager.GetActiveScene();
         SceneManager.LoadScene(activeScene.buildIndex);
     }

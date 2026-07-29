@@ -1,9 +1,14 @@
 using System;
+using System.Collections;
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
+
+#if ENABLE_INPUT_SYSTEM
+using UnityEngine.InputSystem.UI;
+#endif
 
 [DisallowMultipleComponent]
 public class GameManager : MonoBehaviour
@@ -11,17 +16,21 @@ public class GameManager : MonoBehaviour
     [Header("References")]
     [SerializeField] private GameTimer timer;
     [SerializeField] private FirstPersonCamera cameraController;
+    [SerializeField] private FirstPersonBodyAnimator bodyAnimator;
     [SerializeField] private PlayerMovement player;
     [SerializeField] private RespawnManager respawnManager;
 
     [Header("Panels")]
+    [SerializeField] private string gameTitle = "Fantastic Parkour";
     [SerializeField] private GameObject mainMenuPanel;
     [SerializeField] private GameObject hudPanel;
     [SerializeField] private GameObject instructionsPanel;
     [SerializeField] private GameObject completionPanel;
     [SerializeField] private GameObject settingsPanel;
+    [SerializeField] private GameObject outOfLivesPanel;
 
     [Header("Levels And Lives")]
+    [SerializeField, Min(1)] private int totalLevels = 3;
     [SerializeField] private Transform[] levelStartPoints;
     [SerializeField] private int maxLivesPerLevel = 3;
     [SerializeField] private TMP_Text levelText;
@@ -46,10 +55,21 @@ public class GameManager : MonoBehaviour
     public bool CourseIsRunning { get; private set; }
     public bool CourseIsComplete { get; private set; }
     public bool IsInMainMenu { get; private set; }
+    public bool IsOutOfLives { get; private set; }
     public int CurrentLevelIndex { get; private set; }
     public int CurrentLevelNumber => CurrentLevelIndex + 1;
-    public int TotalLevels => levelStartPoints != null && levelStartPoints.Length > 0 ? levelStartPoints.Length : 1;
+    public int TotalLevels => Mathf.Max(1, Mathf.Max(totalLevels, levelStartPoints != null ? levelStartPoints.Length : 0));
     public int LivesRemaining { get; private set; }
+
+    private GameObject levelsPanel;
+    private GameObject skinPanel;
+    private TMP_Text volumeValueText;
+    private TMP_Text sensitivityValueText;
+    private TMP_Text graphicsValueText;
+    private int selectedStartLevelIndex;
+    private Coroutine levelStartTeleportRoutine;
+    private float suppressLifeLossUntil;
+    private bool isChangingLevel;
 
     private void Awake()
     {
@@ -65,6 +85,8 @@ public class GameManager : MonoBehaviour
     private void Start()
     {
         CacheReferences();
+        EnsureMainMenu();
+        EnsureHud();
         PrepareLevel(0, false);
 
         if (showMainMenuOnStart)
@@ -77,24 +99,50 @@ public class GameManager : MonoBehaviour
         }
     }
 
+    private void LateUpdate()
+    {
+        if (IsInMainMenu || CourseIsComplete)
+        {
+            ForceCursorUnlocked();
+        }
+
+        if (IsOutOfLives)
+        {
+            ForceCursorUnlocked();
+        }
+    }
+
     public void Play()
     {
+        selectedStartLevelIndex = 0;
         StartGameplay();
     }
 
     public void StartGameplay()
     {
         CacheReferences();
+        EnsureMainMenu();
         EnsureHud();
         IsInMainMenu = false;
         SetPanel(mainMenuPanel, false);
         SetPanel(settingsPanel, false);
+        SetPanel(levelsPanel, false);
+        SetPanel(skinPanel, false);
         SetPanel(completionPanel, false);
+        SetPanel(outOfLivesPanel, false);
         SetPanel(hudPanel, true);
         SetPanel(instructionsPanel, true);
+        IsOutOfLives = false;
         Time.timeScale = 1f;
         SetCursorLocked(true);
-        PrepareLevel(0, true);
+        PrepareLevel(selectedStartLevelIndex, true);
+    }
+
+    public void StartLevel(int levelNumber)
+    {
+        CacheReferences();
+        selectedStartLevelIndex = Mathf.Clamp(levelNumber - 1, 0, TotalLevels - 1);
+        StartGameplay();
     }
 
     public void BeginCourse()
@@ -134,6 +182,7 @@ public class GameManager : MonoBehaviour
 
         CourseIsComplete = true;
         CourseIsRunning = false;
+        IsOutOfLives = false;
 
         float previousBest = timer != null ? timer.BestTime : -1f;
         float finalTime = timer != null ? timer.CompleteTimer() : 0f;
@@ -161,6 +210,12 @@ public class GameManager : MonoBehaviour
         }
 
         RefreshCompletionButtons();
+        SetPanel(settingsPanel, false);
+        SetPanel(levelsPanel, false);
+        SetPanel(skinPanel, false);
+        SetPanel(outOfLivesPanel, false);
+        SetPanel(hudPanel, false);
+        SetPanel(instructionsPanel, false);
         SetPanel(completionPanel, true);
         SetCursorLocked(false);
         Time.timeScale = 0f;
@@ -169,65 +224,145 @@ public class GameManager : MonoBehaviour
 
     public void NextLevel()
     {
-        if (CurrentLevelIndex + 1 >= TotalLevels)
+        if (isChangingLevel)
         {
             return;
         }
 
+        isChangingLevel = true;
+        CacheReferences();
+        int nextLevelIndex = CurrentLevelIndex + 1;
+        if (nextLevelIndex >= TotalLevels)
+        {
+            isChangingLevel = false;
+            return;
+        }
+
+        selectedStartLevelIndex = nextLevelIndex;
+        CourseIsComplete = false;
+        IsOutOfLives = false;
         SetPanel(completionPanel, false);
+        SetPanel(outOfLivesPanel, false);
+        SetPanel(settingsPanel, false);
+        SetPanel(levelsPanel, false);
+        SetPanel(skinPanel, false);
         SetPanel(hudPanel, true);
         SetPanel(instructionsPanel, true);
         Time.timeScale = 1f;
         SetCursorLocked(true);
-        PrepareLevel(CurrentLevelIndex + 1, true);
+        PrepareLevel(nextLevelIndex, false);
+        ForcePlayerToLevelStart(nextLevelIndex, 2.5f);
+        QueueLevelStartTeleport(nextLevelIndex, 2.5f);
+        ResetLivesToFull();
+        RefreshHudText();
     }
 
     public bool TrySpendLifeForRespawn()
     {
-        if (CourseIsComplete || maxLivesPerLevel <= 0)
+        if (Time.unscaledTime < suppressLifeLossUntil)
         {
-            return true;
+            return false;
         }
 
-        if (LivesRemaining <= 0)
+        if (CourseIsComplete || IsInMainMenu || IsOutOfLives || maxLivesPerLevel <= 0)
         {
-            LivesRemaining = maxLivesPerLevel;
+            return false;
         }
 
-        LivesRemaining = Mathf.Max(0, LivesRemaining - 1);
+        if (LivesRemaining <= 1)
+        {
+            LivesRemaining = 0;
+            RefreshHudText();
+            ShowOutOfLivesPopup();
+            return false;
+        }
+
+        LivesRemaining = Mathf.Max(1, LivesRemaining - 1);
         RefreshHudText();
-
-        if (LivesRemaining > 0)
-        {
-            return true;
-        }
-
-        RestartCurrentLevel();
-        return false;
+        return true;
     }
 
     public void ShowMainMenu()
     {
+        EnsureMainMenu();
         IsInMainMenu = true;
         CourseIsRunning = false;
         CourseIsComplete = false;
+        IsOutOfLives = false;
         SetPanel(mainMenuPanel, true);
         SetPanel(hudPanel, false);
         SetPanel(instructionsPanel, false);
         SetPanel(completionPanel, false);
+        SetPanel(outOfLivesPanel, false);
         SetPanel(settingsPanel, false);
+        SetPanel(levelsPanel, false);
+        SetPanel(skinPanel, false);
         Time.timeScale = 0f;
-        SetCursorLocked(false);
+        ForceCursorUnlocked();
+    }
+
+    public void ShowOutOfLivesPopup()
+    {
+        EnsureOutOfLivesPopup();
+        IsOutOfLives = true;
+        IsInMainMenu = false;
+        CourseIsRunning = false;
+        CourseIsComplete = false;
+
+        if (timer != null)
+        {
+            timer.StopTimer();
+        }
+
+        SetPanel(mainMenuPanel, false);
+        SetPanel(completionPanel, false);
+        SetPanel(settingsPanel, false);
+        SetPanel(levelsPanel, false);
+        SetPanel(skinPanel, false);
+        SetPanel(instructionsPanel, false);
+        SetPanel(hudPanel, true);
+        SetPanel(outOfLivesPanel, true);
+        Time.timeScale = 0f;
+        ForceCursorUnlocked();
+    }
+
+    public void ReturnToMainMenu()
+    {
+        CacheReferences();
+        selectedStartLevelIndex = 0;
+        ResetLivesToFull();
+        RefreshHudText();
+        ShowMainMenu();
     }
 
     public void OpenSettings()
     {
+        EnsureMainMenu();
         SetPanel(settingsPanel, true);
+        SetPanel(levelsPanel, false);
+        SetPanel(skinPanel, false);
+        RefreshSettingsLabels();
     }
 
     public void CloseSettings()
     {
         SetPanel(settingsPanel, false);
+    }
+
+    public void OpenLevels()
+    {
+        EnsureMainMenu();
+        SetPanel(levelsPanel, true);
+        SetPanel(settingsPanel, false);
+        SetPanel(skinPanel, false);
+    }
+
+    public void OpenSkin()
+    {
+        EnsureMainMenu();
+        SetPanel(skinPanel, true);
+        SetPanel(settingsPanel, false);
+        SetPanel(levelsPanel, false);
     }
 
     public void RestartLevel()
@@ -237,12 +372,37 @@ public class GameManager : MonoBehaviour
 
     public void RestartCurrentLevel()
     {
+        CacheReferences();
+        isChangingLevel = false;
+        if (respawnManager != null)
+        {
+            respawnManager.SuppressRespawnForSeconds(1.25f);
+        }
+
+        IsInMainMenu = false;
+        CourseIsRunning = false;
+        CourseIsComplete = false;
+        IsOutOfLives = false;
         Time.timeScale = 1f;
         SetPanel(completionPanel, false);
+        SetPanel(outOfLivesPanel, false);
+        SetPanel(mainMenuPanel, false);
+        SetPanel(settingsPanel, false);
+        SetPanel(levelsPanel, false);
+        SetPanel(skinPanel, false);
         SetPanel(hudPanel, true);
         SetPanel(instructionsPanel, true);
         SetCursorLocked(true);
-        PrepareLevel(CurrentLevelIndex, true);
+        PrepareLevel(CurrentLevelIndex, false);
+        ForcePlayerToLevelStart(CurrentLevelIndex, 2.5f);
+        QueueLevelStartTeleport(CurrentLevelIndex, 2.5f);
+        ResetLivesToFull();
+        RefreshHudText();
+
+        if (respawnManager != null)
+        {
+            respawnManager.SuppressRespawnForSeconds(1.25f);
+        }
     }
 
     public void ReloadScene()
@@ -264,6 +424,7 @@ public class GameManager : MonoBehaviour
     {
         AudioListener.volume = Mathf.Clamp01(value);
         PlayerPrefs.SetFloat("MasterVolume", AudioListener.volume);
+        RefreshSettingsLabels();
     }
 
     public void SetMouseSensitivity(float value)
@@ -276,13 +437,21 @@ public class GameManager : MonoBehaviour
         {
             PlayerPrefs.SetFloat("MouseSensitivity", Mathf.Max(0.05f, value));
         }
+
+        RefreshSettingsLabels();
     }
 
     public void SetGraphicsQuality(int qualityIndex)
     {
+        if (QualitySettings.names.Length == 0)
+        {
+            return;
+        }
+
         int clampedIndex = Mathf.Clamp(qualityIndex, 0, QualitySettings.names.Length - 1);
         QualitySettings.SetQualityLevel(clampedIndex, true);
         PlayerPrefs.SetInt("GraphicsQuality", clampedIndex);
+        RefreshSettingsLabels();
     }
 
     private void CacheReferences()
@@ -297,6 +466,11 @@ public class GameManager : MonoBehaviour
             player = FindAnyObjectByType<PlayerMovement>();
         }
 
+        if (bodyAnimator == null && player != null)
+        {
+            bodyAnimator = player.GetComponent<FirstPersonBodyAnimator>();
+        }
+
         if (respawnManager == null)
         {
             respawnManager = RespawnManager.Instance != null ? RespawnManager.Instance : FindAnyObjectByType<RespawnManager>();
@@ -308,34 +482,29 @@ public class GameManager : MonoBehaviour
         }
 
         DiscoverLevelStartPointsIfNeeded();
+        RuntimeCourseGenerator.EnsureMinimumLevels(TotalLevels);
+        DiscoverLevelStartPointsIfNeeded();
     }
 
     private void DiscoverLevelStartPointsIfNeeded()
     {
-        if (HasEnoughAssignedLevelStarts())
+        int desiredLevelCount = Mathf.Max(1, totalLevels);
+        if (levelStartPoints != null)
         {
-            return;
+            desiredLevelCount = Mathf.Max(desiredLevelCount, levelStartPoints.Length);
         }
 
-        bool hasGeneratedLaterLevels =
-            GameObject.Find("Level 2 Start Platform") != null ||
-            GameObject.Find("Level 2 Finish Area") != null ||
-            GameObject.Find("Level 2 Start Spawn Point") != null ||
-            GameObject.Find("Level 3 Start Platform") != null ||
-            GameObject.Find("Level 3 Finish Area") != null ||
-            GameObject.Find("Level 3 Start Spawn Point") != null;
-
-        if (!hasGeneratedLaterLevels)
+        Transform[] starts = new Transform[desiredLevelCount];
+        for (int i = 0; i < starts.Length; i++)
         {
-            return;
+            Transform assignedStart = levelStartPoints != null && i < levelStartPoints.Length ? levelStartPoints[i] : null;
+            starts[i] = assignedStart != null
+                ? assignedStart
+                : FindOrCreateLevelStart(GetLevelStartName(i + 1), i == 0 ? "Start Spawn Point" : null, GetFallbackLevelStartPosition(i));
         }
 
-        levelStartPoints = new[]
-        {
-            FindOrCreateLevelStart("Level 1 Start Spawn Point", "Start Spawn Point", new Vector3(0f, 1.1f, -2.4f)),
-            FindOrCreateLevelStart("Level 2 Start Spawn Point", null, new Vector3(80f, 1.1f, -2.4f)),
-            FindOrCreateLevelStart("Level 3 Start Spawn Point", null, new Vector3(160f, 1.1f, -2.4f))
-        };
+        levelStartPoints = starts;
+        totalLevels = Mathf.Max(totalLevels, starts.Length);
     }
 
     private bool HasEnoughAssignedLevelStarts()
@@ -374,11 +543,21 @@ public class GameManager : MonoBehaviour
         return startObject.transform;
     }
 
+    private static string GetLevelStartName(int levelNumber)
+    {
+        return levelNumber <= 1 ? "Level 1 Start Spawn Point" : $"Level {levelNumber} Start Spawn Point";
+    }
+
+    private static Vector3 GetFallbackLevelStartPosition(int levelIndex)
+    {
+        return new Vector3(80f * Mathf.Max(0, levelIndex), 1.1f, -2.4f);
+    }
+
     private void PrepareLevel(int levelIndex, bool teleportPlayer)
     {
         CacheReferences();
         CurrentLevelIndex = Mathf.Clamp(levelIndex, 0, TotalLevels - 1);
-        LivesRemaining = Mathf.Max(1, maxLivesPerLevel);
+        ResetLivesToFull();
         CourseIsRunning = false;
         CourseIsComplete = false;
 
@@ -402,7 +581,8 @@ public class GameManager : MonoBehaviour
 
             if (teleportPlayer)
             {
-                respawnManager.TeleportToLevelStart();
+                ForcePlayerToLevelStart(CurrentLevelIndex, 1.25f);
+                QueueLevelStartTeleport(CurrentLevelIndex, 1.25f);
             }
         }
 
@@ -412,13 +592,127 @@ public class GameManager : MonoBehaviour
 
     private Transform GetCurrentLevelStart()
     {
-        if (levelStartPoints == null || levelStartPoints.Length == 0)
+        return GetLevelStart(CurrentLevelIndex);
+    }
+
+    private Transform GetLevelStart(int levelIndex)
+    {
+        int safeLevelIndex = Mathf.Clamp(levelIndex, 0, TotalLevels - 1);
+        if (levelStartPoints == null || levelStartPoints.Length == 0 || safeLevelIndex >= levelStartPoints.Length || levelStartPoints[safeLevelIndex] == null)
         {
-            return null;
+            DiscoverLevelStartPointsIfNeeded();
         }
 
-        int index = Mathf.Clamp(CurrentLevelIndex, 0, levelStartPoints.Length - 1);
+        if (levelStartPoints == null || levelStartPoints.Length == 0)
+        {
+            return FindOrCreateLevelStart(GetLevelStartName(safeLevelIndex + 1), safeLevelIndex == 0 ? "Start Spawn Point" : null, GetFallbackLevelStartPosition(safeLevelIndex));
+        }
+
+        int index = Mathf.Clamp(safeLevelIndex, 0, levelStartPoints.Length - 1);
+        if (levelStartPoints[index] == null)
+        {
+            levelStartPoints[index] = FindOrCreateLevelStart(GetLevelStartName(index + 1), index == 0 ? "Start Spawn Point" : null, GetFallbackLevelStartPosition(index));
+        }
+
         return levelStartPoints[index];
+    }
+
+    public void TeleportToCurrentLevelStart()
+    {
+        ForcePlayerToLevelStart(CurrentLevelIndex, 2.5f);
+        QueueLevelStartTeleport(CurrentLevelIndex, 2.5f);
+    }
+
+    public void LoadNextLevel()
+    {
+        NextLevel();
+    }
+
+    private void ForcePlayerToLevelStart(int levelIndex, float respawnSuppressSeconds)
+    {
+        suppressLifeLossUntil = Mathf.Max(suppressLifeLossUntil, Time.unscaledTime + respawnSuppressSeconds);
+        Transform levelStart = GetLevelStart(levelIndex);
+        if (levelStart == null)
+        {
+            return;
+        }
+
+        if (respawnManager != null)
+        {
+            respawnManager.SuppressRespawnForSeconds(respawnSuppressSeconds);
+            respawnManager.ForceTeleportToLevelStart(levelStart, respawnSuppressSeconds);
+        }
+
+        if (player == null)
+        {
+            player = FindAnyObjectByType<PlayerMovement>();
+        }
+
+        if (player == null)
+        {
+            return;
+        }
+
+        PlayerParkour parkour = player.GetComponent<PlayerParkour>();
+        if (parkour != null)
+        {
+            parkour.CancelCurrentAction();
+        }
+
+        player.SetControlBlocked(false);
+        player.Teleport(levelStart.position, levelStart.rotation);
+
+        if (cameraController == null && Camera.main != null)
+        {
+            cameraController = Camera.main.GetComponent<FirstPersonCamera>();
+        }
+
+        if (cameraController != null)
+        {
+            cameraController.SetTarget(player.transform, player);
+            cameraController.SnapToTargetPositionAndRotation();
+        }
+
+        if (respawnManager != null)
+        {
+            respawnManager.SuppressRespawnForSeconds(respawnSuppressSeconds);
+        }
+    }
+
+    private void QueueLevelStartTeleport(int levelIndex, float respawnSuppressSeconds)
+    {
+        if (levelStartTeleportRoutine != null)
+        {
+            StopCoroutine(levelStartTeleportRoutine);
+        }
+
+        levelStartTeleportRoutine = StartCoroutine(LevelStartTeleportRoutine(levelIndex, respawnSuppressSeconds));
+    }
+
+    private IEnumerator LevelStartTeleportRoutine(int levelIndex, float respawnSuppressSeconds)
+    {
+        ForcePlayerToLevelStart(levelIndex, respawnSuppressSeconds);
+        ResetLivesToFull();
+        RefreshHudText();
+
+        yield return null;
+
+        ForcePlayerToLevelStart(levelIndex, respawnSuppressSeconds);
+        ResetLivesToFull();
+        RefreshHudText();
+
+        yield return new WaitForSecondsRealtime(0.05f);
+
+        ForcePlayerToLevelStart(levelIndex, respawnSuppressSeconds);
+        ResetLivesToFull();
+        RefreshHudText();
+        isChangingLevel = false;
+        levelStartTeleportRoutine = null;
+    }
+
+    private void ResetLivesToFull()
+    {
+        LivesRemaining = Mathf.Max(1, maxLivesPerLevel);
     }
 
     private void ResetLevelTriggers()
@@ -490,6 +784,158 @@ public class GameManager : MonoBehaviour
         }
     }
 
+    private void EnsureMainMenu()
+    {
+        Canvas canvas = GetOrCreateRuntimeCanvas();
+        EnsureEventSystem();
+
+        if (mainMenuPanel == null)
+        {
+            GameObject overlay = new GameObject("Fantastic Parkour Main Menu", typeof(RectTransform), typeof(Image));
+            overlay.transform.SetParent(canvas.transform, false);
+            StretchToParent(overlay.GetComponent<RectTransform>());
+            overlay.GetComponent<Image>().color = new Color(0.025f, 0.03f, 0.036f, 0.98f);
+            mainMenuPanel = overlay;
+
+            CreateAccentBlock(overlay.transform, "Top Accent", new Vector2(0f, 526f), new Vector2(1920f, 6f), new Color(0.1f, 0.62f, 1f, 0.95f));
+            CreateAccentBlock(overlay.transform, "Bottom Accent", new Vector2(0f, -526f), new Vector2(1920f, 6f), new Color(1f, 0.78f, 0.18f, 0.9f));
+
+            GameObject menuCard = CreateMenuPanel(overlay.transform, "Main Menu Card", new Vector2(-420f, 0f), new Vector2(540f, 670f), new Color(0.055f, 0.065f, 0.075f, 0.96f));
+            CreateAccentBlock(menuCard.transform, "Title Accent", new Vector2(-236f, 220f), new Vector2(8f, 150f), new Color(0.1f, 0.62f, 1f, 1f));
+            TMP_Text title = CreatePopupText(menuCard.transform, "Title", gameTitle, 58f, FontStyles.Bold, new Vector2(15f, 230f), new Vector2(450f, 135f));
+            title.alignment = TextAlignmentOptions.Left;
+            TMP_Text subtitle = CreatePopupText(menuCard.transform, "Subtitle", "First-person speed course", 24f, FontStyles.Normal, new Vector2(15f, 138f), new Vector2(450f, 44f));
+            subtitle.alignment = TextAlignmentOptions.Left;
+
+            CreateMenuButton(menuCard.transform, "Play Button", "Play", new Vector2(0f, 45f), Play);
+            CreateMenuButton(menuCard.transform, "Levels Button", "Levels", new Vector2(0f, -30f), OpenLevels);
+            CreateMenuButton(menuCard.transform, "Skin Button", "Skin", new Vector2(0f, -105f), OpenSkin);
+            CreateMenuButton(menuCard.transform, "Settings Button", "Settings", new Vector2(0f, -180f), OpenSettings);
+            CreateMenuButton(menuCard.transform, "Quit Button", "Quit", new Vector2(0f, -270f), QuitGame);
+
+            GameObject infoCard = CreateMenuPanel(overlay.transform, "Course Info Card", new Vector2(280f, 0f), new Vector2(700f, 670f), new Color(0.045f, 0.055f, 0.064f, 0.92f));
+            CreatePopupText(infoCard.transform, "Run Label", "Fantastic Parkour", 34f, FontStyles.Bold, new Vector2(0f, 250f), new Vector2(560f, 60f));
+            CreateAccentBlock(infoCard.transform, "Preview Strip A", new Vector2(-150f, 120f), new Vector2(280f, 22f), new Color(0.1f, 0.62f, 1f, 0.92f));
+            CreateAccentBlock(infoCard.transform, "Preview Strip B", new Vector2(120f, 56f), new Vector2(320f, 22f), new Color(1f, 0.78f, 0.18f, 0.9f));
+            CreateAccentBlock(infoCard.transform, "Preview Strip C", new Vector2(-40f, -8f), new Vector2(420f, 22f), new Color(0.2f, 0.9f, 0.46f, 0.85f));
+            CreateMenuStat(infoCard.transform, "Levels", "3", new Vector2(-205f, -145f));
+            CreateMenuStat(infoCard.transform, "Lives", "3", new Vector2(0f, -145f));
+            CreateMenuStat(infoCard.transform, "Timer", "Best", new Vector2(205f, -145f));
+            TMP_Text hint = CreatePopupText(infoCard.transform, "Menu Hint", "Choose a mode on the left", 22f, FontStyles.Normal, new Vector2(0f, -270f), new Vector2(560f, 44f));
+            hint.color = new Color(0.82f, 0.9f, 1f, 1f);
+            mainMenuPanel.SetActive(false);
+        }
+
+        if (settingsPanel == null)
+        {
+            settingsPanel = CreateMenuSubPanel(mainMenuPanel.transform, "Settings Panel", "Settings");
+            volumeValueText = CreateMenuValueRow(settingsPanel.transform, "Volume", new Vector2(0f, 80f), () => AdjustVolume(-0.1f), () => AdjustVolume(0.1f));
+            sensitivityValueText = CreateMenuValueRow(settingsPanel.transform, "Mouse", new Vector2(0f, 5f), () => AdjustMouseSensitivity(-0.2f), () => AdjustMouseSensitivity(0.2f));
+            graphicsValueText = CreateMenuValueRow(settingsPanel.transform, "Graphics", new Vector2(0f, -70f), () => AdjustGraphicsQuality(-1), () => AdjustGraphicsQuality(1));
+            settingsPanel.SetActive(false);
+        }
+
+        if (levelsPanel == null)
+        {
+            levelsPanel = CreateMenuSubPanel(mainMenuPanel.transform, "Levels Panel", "Levels");
+            for (int i = 0; i < TotalLevels; i++)
+            {
+                int levelNumber = i + 1;
+                CreateMenuButton(levelsPanel.transform, $"Level {levelNumber} Button", $"Level {levelNumber}", new Vector2(0f, 85f - i * 70f), () => StartLevel(levelNumber));
+            }
+
+            levelsPanel.SetActive(false);
+        }
+
+        if (skinPanel == null)
+        {
+            skinPanel = CreateMenuSubPanel(mainMenuPanel.transform, "Skin Panel", "Skin");
+            CreateMenuButton(skinPanel.transform, "Default Skin Button", "Default", new Vector2(0f, 85f), () => ApplySkinPreset(0));
+            CreateMenuButton(skinPanel.transform, "Blue Skin Button", "Blue", new Vector2(0f, 15f), () => ApplySkinPreset(1));
+            CreateMenuButton(skinPanel.transform, "Red Skin Button", "Red", new Vector2(0f, -55f), () => ApplySkinPreset(2));
+            CreateMenuButton(skinPanel.transform, "Gold Skin Button", "Gold", new Vector2(0f, -125f), () => ApplySkinPreset(3));
+            skinPanel.SetActive(false);
+        }
+
+        RefreshSettingsLabels();
+    }
+
+    private void AdjustVolume(float delta)
+    {
+        SetVolume(AudioListener.volume + delta);
+    }
+
+    private void AdjustMouseSensitivity(float delta)
+    {
+        float currentValue = cameraController != null
+            ? cameraController.MouseSensitivity
+            : PlayerPrefs.GetFloat("MouseSensitivity", 2.2f);
+        SetMouseSensitivity(currentValue + delta);
+    }
+
+    private void AdjustGraphicsQuality(int delta)
+    {
+        SetGraphicsQuality(QualitySettings.GetQualityLevel() + delta);
+    }
+
+    private void RefreshSettingsLabels()
+    {
+        if (volumeValueText != null)
+        {
+            volumeValueText.text = $"{Mathf.RoundToInt(AudioListener.volume * 100f)}%";
+        }
+
+        if (sensitivityValueText != null)
+        {
+            float sensitivity = cameraController != null
+                ? cameraController.MouseSensitivity
+                : PlayerPrefs.GetFloat("MouseSensitivity", 2.2f);
+            sensitivityValueText.text = sensitivity.ToString("0.0");
+        }
+
+        if (graphicsValueText != null)
+        {
+            if (QualitySettings.names.Length > 0)
+            {
+                int qualityIndex = Mathf.Clamp(QualitySettings.GetQualityLevel(), 0, QualitySettings.names.Length - 1);
+                graphicsValueText.text = QualitySettings.names[qualityIndex];
+            }
+            else
+            {
+                graphicsValueText.text = "Default";
+            }
+        }
+    }
+
+    private void ApplySkinPreset(int preset)
+    {
+        if (bodyAnimator == null && player != null)
+        {
+            bodyAnimator = player.GetComponent<FirstPersonBodyAnimator>();
+        }
+
+        if (bodyAnimator == null)
+        {
+            return;
+        }
+
+        switch (preset)
+        {
+            case 1:
+                bodyAnimator.ApplyRuntimeColors(new Color(0.82f, 0.66f, 0.5f), new Color(0.05f, 0.32f, 0.82f), new Color(0.03f, 0.04f, 0.07f));
+                break;
+            case 2:
+                bodyAnimator.ApplyRuntimeColors(new Color(0.9f, 0.65f, 0.52f), new Color(0.72f, 0.08f, 0.1f), new Color(0.04f, 0.04f, 0.04f));
+                break;
+            case 3:
+                bodyAnimator.ApplyRuntimeColors(new Color(0.92f, 0.72f, 0.55f), new Color(0.9f, 0.62f, 0.12f), new Color(0.08f, 0.06f, 0.02f));
+                break;
+            default:
+                bodyAnimator.ApplyRuntimeColors(new Color(0.92f, 0.72f, 0.55f), new Color(0.1f, 0.2f, 0.28f), new Color(0.04f, 0.05f, 0.06f));
+                break;
+        }
+    }
+
     private void SetCursorLocked(bool locked)
     {
         if (cameraController != null)
@@ -502,6 +948,17 @@ public class GameManager : MonoBehaviour
         Cursor.visible = !locked;
     }
 
+    private void ForceCursorUnlocked()
+    {
+        if (cameraController != null)
+        {
+            cameraController.SetCursorLocked(false);
+        }
+
+        Cursor.lockState = CursorLockMode.None;
+        Cursor.visible = true;
+    }
+
     private static void SetPanel(GameObject panel, bool visible)
     {
         if (panel != null)
@@ -510,10 +967,51 @@ public class GameManager : MonoBehaviour
         }
     }
 
+    private void EnsureOutOfLivesPopup()
+    {
+        if (outOfLivesPanel != null)
+        {
+            return;
+        }
+
+        Canvas canvas = GetOrCreateRuntimeCanvas();
+        EnsureEventSystem();
+
+        GameObject overlay = new GameObject("Out Of Lives Popup", typeof(RectTransform), typeof(Image));
+        overlay.transform.SetParent(canvas.transform, false);
+        StretchToParent(overlay.GetComponent<RectTransform>());
+
+        Image overlayImage = overlay.GetComponent<Image>();
+        overlayImage.color = new Color(0f, 0f, 0f, 0.68f);
+
+        GameObject popup = CreateMenuPanel(overlay.transform, "Out Of Lives Box", Vector2.zero, new Vector2(680f, 360f), new Color(0.07f, 0.08f, 0.095f, 0.98f));
+        CreateAccentBlock(popup.transform, "Warning Accent", new Vector2(0f, 156f), new Vector2(680f, 8f), new Color(1f, 0.34f, 0.18f, 1f));
+        TMP_Text message = CreatePopupText(popup.transform, "Out Of Lives Message", "You are out of lives.", 38f, FontStyles.Bold, new Vector2(0f, 78f), new Vector2(560f, 72f));
+        message.color = new Color(1f, 0.92f, 0.86f, 1f);
+        TMP_Text hint = CreatePopupText(popup.transform, "Out Of Lives Hint", "Restart this level or return to the main menu.", 22f, FontStyles.Normal, new Vector2(0f, 22f), new Vector2(560f, 42f));
+        hint.color = new Color(0.78f, 0.84f, 0.92f, 1f);
+
+        Button restartButton = CreatePopupButton(popup.transform, "Out Of Lives Restart Button", "Restart", new Vector2(-120f, -98f));
+        restartButton.onClick.AddListener(RestartLevel);
+
+        Button quitButton = CreatePopupButton(popup.transform, "Out Of Lives Quit Button", "Quit", new Vector2(120f, -98f));
+        TMP_Text quitLabel = quitButton.GetComponentInChildren<TMP_Text>();
+        if (quitLabel != null)
+        {
+            quitLabel.text = "Main Menu";
+        }
+
+        quitButton.onClick.AddListener(ReturnToMainMenu);
+
+        outOfLivesPanel = overlay;
+        outOfLivesPanel.SetActive(false);
+    }
+
     private void EnsureCompletionPopup()
     {
         if (completionPanel != null && completionMessageText != null && nextLevelButton != null)
         {
+            WireCompletionButton(nextLevelButton, LoadNextLevel);
             return;
         }
 
@@ -550,7 +1048,7 @@ public class GameManager : MonoBehaviour
         newBestText.color = new Color(1f, 0.86f, 0.22f);
 
         nextLevelButton = CreatePopupButton(popup.transform, "Next Level Button", "Next Level", new Vector2(-210f, -145f));
-        nextLevelButton.onClick.AddListener(NextLevel);
+        nextLevelButton.onClick.AddListener(LoadNextLevel);
         nextLevelButtonText = nextLevelButton.GetComponentInChildren<TMP_Text>();
 
         Button restartButton = CreatePopupButton(popup.transform, "Restart Button", "Restart", new Vector2(0f, -145f));
@@ -561,6 +1059,17 @@ public class GameManager : MonoBehaviour
 
         completionPanel = overlay;
         completionPanel.SetActive(false);
+    }
+
+    private static void WireCompletionButton(Button button, UnityEngine.Events.UnityAction action)
+    {
+        if (button == null || action == null)
+        {
+            return;
+        }
+
+        button.onClick.RemoveAllListeners();
+        button.onClick.AddListener(action);
     }
 
     private void RefreshCompletionButtons()
@@ -583,6 +1092,11 @@ public class GameManager : MonoBehaviour
         Canvas canvas = FindAnyObjectByType<Canvas>();
         if (canvas != null)
         {
+            if (canvas.GetComponent<GraphicRaycaster>() == null)
+            {
+                canvas.gameObject.AddComponent<GraphicRaycaster>();
+            }
+
             return canvas;
         }
 
@@ -661,19 +1175,181 @@ public class GameManager : MonoBehaviour
         return buttonObject.GetComponent<Button>();
     }
 
-    private static void EnsureEventSystem()
+    private static GameObject CreateMenuPanel(Transform parent, string objectName, Vector2 position, Vector2 size, Color color)
     {
-        if (FindAnyObjectByType<EventSystem>() != null)
+        GameObject panel = new GameObject(objectName, typeof(RectTransform), typeof(Image));
+        panel.transform.SetParent(parent, false);
+
+        RectTransform rectTransform = panel.GetComponent<RectTransform>();
+        rectTransform.anchorMin = new Vector2(0.5f, 0.5f);
+        rectTransform.anchorMax = new Vector2(0.5f, 0.5f);
+        rectTransform.pivot = new Vector2(0.5f, 0.5f);
+        rectTransform.sizeDelta = size;
+        rectTransform.anchoredPosition = position;
+
+        Image image = panel.GetComponent<Image>();
+        image.color = color;
+        return panel;
+    }
+
+    private static void CreateAccentBlock(Transform parent, string objectName, Vector2 position, Vector2 size, Color color)
+    {
+        GameObject block = new GameObject(objectName, typeof(RectTransform), typeof(Image));
+        block.transform.SetParent(parent, false);
+
+        RectTransform rectTransform = block.GetComponent<RectTransform>();
+        rectTransform.anchorMin = new Vector2(0.5f, 0.5f);
+        rectTransform.anchorMax = new Vector2(0.5f, 0.5f);
+        rectTransform.pivot = new Vector2(0.5f, 0.5f);
+        rectTransform.sizeDelta = size;
+        rectTransform.anchoredPosition = position;
+
+        Image image = block.GetComponent<Image>();
+        image.color = color;
+        image.raycastTarget = false;
+    }
+
+    private static void CreateMenuStat(Transform parent, string labelText, string valueText, Vector2 position)
+    {
+        GameObject stat = CreateMenuPanel(parent, $"{labelText} Stat", position, new Vector2(170f, 100f), new Color(0.08f, 0.095f, 0.11f, 0.95f));
+        TMP_Text value = CreatePopupText(stat.transform, "Value", valueText, 32f, FontStyles.Bold, new Vector2(0f, 18f), new Vector2(130f, 42f));
+        value.color = new Color(1f, 0.84f, 0.28f, 1f);
+        TMP_Text label = CreatePopupText(stat.transform, "Label", labelText, 18f, FontStyles.Normal, new Vector2(0f, -26f), new Vector2(130f, 32f));
+        label.color = new Color(0.76f, 0.84f, 0.92f, 1f);
+    }
+
+    private static GameObject CreateMenuSubPanel(Transform parent, string objectName, string title)
+    {
+        GameObject panel = new GameObject(objectName, typeof(RectTransform), typeof(Image));
+        panel.transform.SetParent(parent, false);
+
+        RectTransform panelRect = panel.GetComponent<RectTransform>();
+        panelRect.anchorMin = new Vector2(0.5f, 0.5f);
+        panelRect.anchorMax = new Vector2(0.5f, 0.5f);
+        panelRect.pivot = new Vector2(0.5f, 0.5f);
+        panelRect.sizeDelta = new Vector2(620f, 500f);
+        panelRect.anchoredPosition = new Vector2(280f, -10f);
+
+        Image image = panel.GetComponent<Image>();
+        image.color = new Color(0.065f, 0.078f, 0.092f, 0.97f);
+
+        CreatePopupText(panel.transform, $"{title} Title", title, 36f, FontStyles.Bold, new Vector2(0f, 195f), new Vector2(500f, 58f));
+        return panel;
+    }
+
+    private static TMP_Text CreateMenuValueRow(Transform parent, string labelText, Vector2 position, Action decreaseAction, Action increaseAction)
+    {
+        GameObject row = new GameObject($"{labelText} Row", typeof(RectTransform));
+        row.transform.SetParent(parent, false);
+
+        RectTransform rowRect = row.GetComponent<RectTransform>();
+        rowRect.anchorMin = new Vector2(0.5f, 0.5f);
+        rowRect.anchorMax = new Vector2(0.5f, 0.5f);
+        rowRect.pivot = new Vector2(0.5f, 0.5f);
+        rowRect.sizeDelta = new Vector2(450f, 58f);
+        rowRect.anchoredPosition = position;
+
+        CreatePopupText(row.transform, "Label", labelText, 22f, FontStyles.Bold, new Vector2(-145f, 0f), new Vector2(170f, 44f));
+        TMP_Text valueText = CreatePopupText(row.transform, "Value", "", 22f, FontStyles.Normal, new Vector2(40f, 0f), new Vector2(120f, 44f));
+        CreateSmallButton(row.transform, "Decrease", "-", new Vector2(135f, 0f), decreaseAction);
+        CreateSmallButton(row.transform, "Increase", "+", new Vector2(195f, 0f), increaseAction);
+        return valueText;
+    }
+
+    private static Button CreateMenuButton(Transform parent, string objectName, string labelText, Vector2 position, Action action)
+    {
+        Button button = CreateSizedButton(parent, objectName, labelText, position, new Vector2(320f, 62f), new Color(0.1f, 0.52f, 0.95f, 1f), 24f);
+        if (action != null)
         {
-            return;
+            button.onClick.AddListener(() => action());
         }
 
-        GameObject eventSystemObject = new GameObject("EventSystem", typeof(EventSystem));
+        return button;
+    }
+
+    private static Button CreateSmallButton(Transform parent, string objectName, string labelText, Vector2 position, Action action)
+    {
+        Button button = CreateSizedButton(parent, objectName, labelText, position, new Vector2(44f, 40f), new Color(0.18f, 0.22f, 0.26f, 1f), 24f);
+        if (action != null)
+        {
+            button.onClick.AddListener(() => action());
+        }
+
+        return button;
+    }
+
+    private static Button CreateSizedButton(Transform parent, string objectName, string labelText, Vector2 position, Vector2 size, Color color, float fontSize)
+    {
+        GameObject buttonObject = new GameObject(objectName, typeof(RectTransform), typeof(Image), typeof(Button));
+        buttonObject.transform.SetParent(parent, false);
+
+        RectTransform buttonRect = buttonObject.GetComponent<RectTransform>();
+        buttonRect.anchorMin = new Vector2(0.5f, 0.5f);
+        buttonRect.anchorMax = new Vector2(0.5f, 0.5f);
+        buttonRect.pivot = new Vector2(0.5f, 0.5f);
+        buttonRect.sizeDelta = size;
+        buttonRect.anchoredPosition = position;
+
+        Image buttonImage = buttonObject.GetComponent<Image>();
+        buttonImage.color = color;
+
+        Button button = buttonObject.GetComponent<Button>();
+        ColorBlock colors = button.colors;
+        colors.normalColor = color;
+        colors.highlightedColor = Color.Lerp(color, Color.white, 0.18f);
+        colors.pressedColor = Color.Lerp(color, Color.black, 0.18f);
+        colors.selectedColor = Color.Lerp(color, Color.white, 0.12f);
+        colors.disabledColor = new Color(0.18f, 0.2f, 0.22f, 0.55f);
+        colors.colorMultiplier = 1f;
+        button.colors = colors;
+
+        TMP_Text label = CreatePopupText(buttonObject.transform, "Label", labelText, fontSize, FontStyles.Bold, Vector2.zero, size - new Vector2(12f, 8f));
+        label.raycastTarget = false;
+
+        return button;
+    }
+
+    private static void StretchToParent(RectTransform rectTransform)
+    {
+        rectTransform.anchorMin = Vector2.zero;
+        rectTransform.anchorMax = Vector2.one;
+        rectTransform.offsetMin = Vector2.zero;
+        rectTransform.offsetMax = Vector2.zero;
+    }
+
+    private static void EnsureEventSystem()
+    {
+        EventSystem eventSystem = FindAnyObjectByType<EventSystem>();
+        if (eventSystem == null)
+        {
+            GameObject eventSystemObject = new GameObject("EventSystem", typeof(EventSystem));
+            eventSystem = eventSystemObject.GetComponent<EventSystem>();
+        }
 
 #if ENABLE_INPUT_SYSTEM
-        eventSystemObject.AddComponent<UnityEngine.InputSystem.UI.InputSystemUIInputModule>();
+        StandaloneInputModule oldInputModule = eventSystem.GetComponent<StandaloneInputModule>();
+        if (oldInputModule != null)
+        {
+            oldInputModule.enabled = false;
+        }
+
+        InputSystemUIInputModule inputModule = eventSystem.GetComponent<InputSystemUIInputModule>();
+        if (inputModule == null)
+        {
+            inputModule = eventSystem.gameObject.AddComponent<InputSystemUIInputModule>();
+        }
+
+        if (inputModule.actionsAsset == null)
+        {
+            inputModule.AssignDefaultActions();
+        }
+
+        inputModule.cursorLockBehavior = InputSystemUIInputModule.CursorLockBehavior.ScreenCenter;
 #else
-        eventSystemObject.AddComponent<StandaloneInputModule>();
+        if (eventSystem.GetComponent<StandaloneInputModule>() == null)
+        {
+            eventSystem.gameObject.AddComponent<StandaloneInputModule>();
+        }
 #endif
     }
 }

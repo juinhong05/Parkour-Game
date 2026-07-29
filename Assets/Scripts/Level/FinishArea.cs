@@ -79,4 +79,11 @@ public class FinishArea : MonoBehaviour
     {
         completed = false;
     }
+
+    public void Configure(GameManager manager, int level)
+    {
+        gameManager = manager;
+        levelNumber = Mathf.Max(1, level);
+        completed = false;
+    }
 }
