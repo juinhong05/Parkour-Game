@@ -1,5 +1,4 @@
 using System;
-using System.Collections;
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -13,6 +12,9 @@ using UnityEngine.InputSystem.UI;
 [DisallowMultipleComponent]
 public class GameManager : MonoBehaviour
 {
+    private const float LevelStartTeleportRepeatSeconds = 0.25f;
+    private const float RespawnCooldownDuringTeleportSeconds = 0.2f;
+
     [Header("References")]
     [SerializeField] private GameTimer timer;
     [SerializeField] private FirstPersonCamera cameraController;
@@ -67,9 +69,10 @@ public class GameManager : MonoBehaviour
     private TMP_Text sensitivityValueText;
     private TMP_Text graphicsValueText;
     private int selectedStartLevelIndex;
-    private Coroutine levelStartTeleportRoutine;
     private float suppressLifeLossUntil;
     private bool isChangingLevel;
+    private int pendingLevelStartTeleportIndex = -1;
+    private float pendingLevelStartTeleportUntil;
 
     private void Awake()
     {
@@ -101,6 +104,8 @@ public class GameManager : MonoBehaviour
 
     private void LateUpdate()
     {
+        ProcessPendingLevelStartTeleport();
+
         if (IsInMainMenu || CourseIsComplete)
         {
             ForceCursorUnlocked();
@@ -183,6 +188,9 @@ public class GameManager : MonoBehaviour
         CourseIsComplete = true;
         CourseIsRunning = false;
         IsOutOfLives = false;
+        isChangingLevel = false;
+        pendingLevelStartTeleportIndex = -1;
+        pendingLevelStartTeleportUntil = 0f;
 
         float previousBest = timer != null ? timer.BestTime : -1f;
         float finalTime = timer != null ? timer.CompleteTimer() : 0f;
@@ -226,10 +234,10 @@ public class GameManager : MonoBehaviour
     {
         if (isChangingLevel)
         {
+            BeginLevelStartTeleport(pendingLevelStartTeleportIndex >= 0 ? pendingLevelStartTeleportIndex : CurrentLevelIndex, 2.5f);
             return;
         }
 
-        isChangingLevel = true;
         CacheReferences();
         int nextLevelIndex = CurrentLevelIndex + 1;
         if (nextLevelIndex >= TotalLevels)
@@ -238,6 +246,9 @@ public class GameManager : MonoBehaviour
             return;
         }
 
+        isChangingLevel = true;
+        pendingLevelStartTeleportIndex = -1;
+        pendingLevelStartTeleportUntil = 0f;
         selectedStartLevelIndex = nextLevelIndex;
         CourseIsComplete = false;
         IsOutOfLives = false;
@@ -251,8 +262,7 @@ public class GameManager : MonoBehaviour
         Time.timeScale = 1f;
         SetCursorLocked(true);
         PrepareLevel(nextLevelIndex, false);
-        ForcePlayerToLevelStart(nextLevelIndex, 2.5f);
-        QueueLevelStartTeleport(nextLevelIndex, 2.5f);
+        BeginLevelStartTeleport(nextLevelIndex, 2.5f);
         ResetLivesToFull();
         RefreshHudText();
     }
@@ -261,7 +271,9 @@ public class GameManager : MonoBehaviour
     {
         if (Time.unscaledTime < suppressLifeLossUntil)
         {
-            return false;
+            ResetLivesToFull();
+            RefreshHudText();
+            return true;
         }
 
         if (CourseIsComplete || IsInMainMenu || IsOutOfLives || maxLivesPerLevel <= 0)
@@ -289,6 +301,9 @@ public class GameManager : MonoBehaviour
         CourseIsRunning = false;
         CourseIsComplete = false;
         IsOutOfLives = false;
+        isChangingLevel = false;
+        pendingLevelStartTeleportIndex = -1;
+        pendingLevelStartTeleportUntil = 0f;
         SetPanel(mainMenuPanel, true);
         SetPanel(hudPanel, false);
         SetPanel(instructionsPanel, false);
@@ -374,10 +389,11 @@ public class GameManager : MonoBehaviour
     {
         CacheReferences();
         isChangingLevel = false;
-        if (respawnManager != null)
-        {
-            respawnManager.SuppressRespawnForSeconds(1.25f);
-        }
+        pendingLevelStartTeleportIndex = -1;
+        pendingLevelStartTeleportUntil = 0f;
+        suppressLifeLossUntil = Mathf.Max(suppressLifeLossUntil, Time.unscaledTime + 2.5f);
+        ResetLivesToFull();
+        RefreshHudText();
 
         IsInMainMenu = false;
         CourseIsRunning = false;
@@ -394,15 +410,9 @@ public class GameManager : MonoBehaviour
         SetPanel(instructionsPanel, true);
         SetCursorLocked(true);
         PrepareLevel(CurrentLevelIndex, false);
-        ForcePlayerToLevelStart(CurrentLevelIndex, 2.5f);
-        QueueLevelStartTeleport(CurrentLevelIndex, 2.5f);
+        BeginLevelStartTeleport(CurrentLevelIndex, 2.5f);
         ResetLivesToFull();
         RefreshHudText();
-
-        if (respawnManager != null)
-        {
-            respawnManager.SuppressRespawnForSeconds(1.25f);
-        }
     }
 
     public void ReloadScene()
@@ -581,8 +591,7 @@ public class GameManager : MonoBehaviour
 
             if (teleportPlayer)
             {
-                ForcePlayerToLevelStart(CurrentLevelIndex, 1.25f);
-                QueueLevelStartTeleport(CurrentLevelIndex, 1.25f);
+                BeginLevelStartTeleport(CurrentLevelIndex, 1.25f);
             }
         }
 
@@ -619,8 +628,7 @@ public class GameManager : MonoBehaviour
 
     public void TeleportToCurrentLevelStart()
     {
-        ForcePlayerToLevelStart(CurrentLevelIndex, 2.5f);
-        QueueLevelStartTeleport(CurrentLevelIndex, 2.5f);
+        BeginLevelStartTeleport(CurrentLevelIndex, 2.5f);
     }
 
     public void LoadNextLevel()
@@ -637,77 +645,91 @@ public class GameManager : MonoBehaviour
             return;
         }
 
-        if (respawnManager != null)
-        {
-            respawnManager.SuppressRespawnForSeconds(respawnSuppressSeconds);
-            respawnManager.ForceTeleportToLevelStart(levelStart, respawnSuppressSeconds);
-        }
+        float respawnCooldownSuppressSeconds = Mathf.Min(Mathf.Max(0f, respawnSuppressSeconds), RespawnCooldownDuringTeleportSeconds);
 
         if (player == null)
         {
             player = FindAnyObjectByType<PlayerMovement>();
         }
 
-        if (player == null)
+        if (respawnManager != null)
         {
-            return;
+            respawnManager.SetLevelStart(levelStart);
+            respawnManager.SuppressRespawnForSeconds(respawnCooldownSuppressSeconds);
         }
 
-        PlayerParkour parkour = player.GetComponent<PlayerParkour>();
-        if (parkour != null)
+        if (player != null)
         {
-            parkour.CancelCurrentAction();
-        }
+            PlayerParkour parkour = player.GetComponent<PlayerParkour>();
+            if (parkour != null)
+            {
+                parkour.CancelCurrentAction();
+            }
 
-        player.SetControlBlocked(false);
-        player.Teleport(levelStart.position, levelStart.rotation);
+            player.SetCurrentPlatform(null);
+            player.SetControlBlocked(false);
+            player.Teleport(levelStart.position, levelStart.rotation);
+            Physics.SyncTransforms();
+        }
 
         if (cameraController == null && Camera.main != null)
         {
             cameraController = Camera.main.GetComponent<FirstPersonCamera>();
         }
 
-        if (cameraController != null)
+        if (cameraController != null && player != null)
         {
             cameraController.SetTarget(player.transform, player);
             cameraController.SnapToTargetPositionAndRotation();
         }
 
+        FirstPersonCamera[] cameras = FindObjectsByType<FirstPersonCamera>(FindObjectsInactive.Exclude);
+        for (int i = 0; i < cameras.Length; i++)
+        {
+            if (cameras[i] == null || cameras[i] == cameraController || player == null)
+            {
+                continue;
+            }
+
+            cameras[i].SetTarget(player.transform, player);
+            cameras[i].SnapToTargetPositionAndRotation();
+        }
+
         if (respawnManager != null)
         {
-            respawnManager.SuppressRespawnForSeconds(respawnSuppressSeconds);
+            respawnManager.SuppressRespawnForSeconds(respawnCooldownSuppressSeconds);
         }
     }
 
-    private void QueueLevelStartTeleport(int levelIndex, float respawnSuppressSeconds)
+    private void BeginLevelStartTeleport(int levelIndex, float respawnSuppressSeconds)
     {
-        if (levelStartTeleportRoutine != null)
+        int safeLevelIndex = Mathf.Clamp(levelIndex, 0, TotalLevels - 1);
+        pendingLevelStartTeleportIndex = safeLevelIndex;
+        pendingLevelStartTeleportUntil = Time.unscaledTime + LevelStartTeleportRepeatSeconds;
+        ForcePlayerToLevelStart(safeLevelIndex, respawnSuppressSeconds);
+        ResetLivesToFull();
+        RefreshHudText();
+    }
+
+    private void ProcessPendingLevelStartTeleport()
+    {
+        if (pendingLevelStartTeleportIndex < 0)
         {
-            StopCoroutine(levelStartTeleportRoutine);
+            return;
         }
 
-        levelStartTeleportRoutine = StartCoroutine(LevelStartTeleportRoutine(levelIndex, respawnSuppressSeconds));
-    }
+        if (Time.unscaledTime > pendingLevelStartTeleportUntil)
+        {
+            pendingLevelStartTeleportIndex = -1;
+            isChangingLevel = false;
+            ResetLivesToFull();
+            RefreshHudText();
+            return;
+        }
 
-    private IEnumerator LevelStartTeleportRoutine(int levelIndex, float respawnSuppressSeconds)
-    {
-        ForcePlayerToLevelStart(levelIndex, respawnSuppressSeconds);
+        ForcePlayerToLevelStart(pendingLevelStartTeleportIndex, Mathf.Max(0.2f, pendingLevelStartTeleportUntil - Time.unscaledTime));
         ResetLivesToFull();
         RefreshHudText();
-
-        yield return null;
-
-        ForcePlayerToLevelStart(levelIndex, respawnSuppressSeconds);
-        ResetLivesToFull();
-        RefreshHudText();
-
-        yield return new WaitForSecondsRealtime(0.05f);
-
-        ForcePlayerToLevelStart(levelIndex, respawnSuppressSeconds);
-        ResetLivesToFull();
-        RefreshHudText();
-        isChangingLevel = false;
-        levelStartTeleportRoutine = null;
     }
 
     private void ResetLivesToFull()
