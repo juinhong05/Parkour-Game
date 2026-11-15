@@ -1,80 +1,77 @@
-# Pakor Game
+# Fantastic Parkour
 
-A Unity first-person parkour prototype with visible hands and legs, checkpoint respawn, multi-level progression, timer, lives, and a generated obstacle course.
+A native **Godot 4.7.2** first-person parkour game in `Godot/`. It uses GDScript
+and CharacterBody3D physics. Unity, .NET and external art/audio packages are not
+required. Unused Unity project files have been removed.
 
-## Unity Version
+## Play or Edit
 
-This project was built with Unity `6000.5.4f1`.
+- On this computer, double-click `D:\Pakor Game\Play Fantastic Parkour.cmd`.
+- To edit, double-click `D:\Pakor Game\Edit Fantastic Parkour.cmd`.
+- In Godot Project Manager, import `Godot/project.godot`, then press **F5**.
+- `Play Godot.cmd` also launches the game. On another computer, set `GODOT_BIN`
+  to your Godot executable or import the project directly.
 
-Open this folder in Unity Hub:
-
-```text
-D:\Pakor Game\Pakur Game
-```
+**The course is built when the game runs.** The saved main scene contains a
+bootstrap node, so an empty editor viewport before F5 is expected. During play,
+Godot's Remote scene tree shows the generated player, course, camera and UI.
 
 ## Features
 
-- First-person movement with visible procedural hands and legs.
-- Walk, sprint, crouch, slide, jump, vault, mantle, wall-run, and wall-jump.
-- Camera-relative controls with mouse look, sprint FOV, head bob, and landing feedback.
-- Three generated levels with increasing difficulty.
-- Solid obstacles, tilted wall-run surfaces, ramps, platforms, beams, moving platforms, checkpoints, and finish areas.
-- Latest-checkpoint respawn after falling.
-- Three lives per level, with level restart when lives run out.
-- Timer, best-time tracking, pause/menu hooks, and completion popup with Next Level support.
-- Optional audio and particle effect hooks.
+- Six separate rooftop courses: Foundations, Precision, Summit, Sky Garden,
+  Foundry, and Glassline. Only one is instantiated at a time, with increasing
+  length, narrower landings, and alternating turns in later districts.
+- Solid rooftop foundations, landing borders, direction arrows, district
+  architecture, balconies, solar arrays, roof gardens, factory stacks and a crane.
+- First-person mouse look with animated, visible hands and legs.
+- Sprinting, jumping, buffered jumps, coyote time, crouching, sliding, vaulting,
+  mantling, wall-running, wall-jumping, ramps and moving platforms.
+- Solid obstacle physics and checked traversal routes.
+- Three lives per level. Falling returns to the level start and consumes one
+  life; duplicate callbacks are ignored until safely grounded again.
+- Out-of-lives Restart/Main Menu, immediate Next Level, timer, per-level best
+  times, level selection, persistent skins with a live 3D preview, and pause.
+- Mouse sensitivity, FOV, invert Y, head bob, landing shake, reduced motion,
+  fullscreen, and separate effects/music volume settings.
+- Original synthesized effects/music, landing particles and batched scenery.
 
-## Controls
+| Input | Action |
+| --- | --- |
+| WASD / Mouse | Move / look |
+| Left Shift | Sprint |
+| Space | Jump or valid vault/mantle; wall-jump during wall-run |
+| Left Ctrl | Crouch; slide while sprinting |
+| Escape | Pause/resume (does not dismiss out-of-lives/results) |
 
-- `WASD`: Move
-- `Mouse`: Look
-- `Left Shift`: Sprint
-- `Space`: Jump, vault, climb, or wall-jump
-- `Left Ctrl`: Crouch, or slide while sprinting
-- `Esc`: Pause when UI is wired
+## Project Files
 
-## Quick Start
+- `Godot/project.godot`: engine project configuration.
+- `Godot/scenes/main.tscn`: startup scene.
+- `Godot/scripts/game.gd`: game state, menus, timer, lives, save data and sound.
+- `Godot/scripts/runner.gd`: player physics, traversal, first-person body/camera.
+- `Godot/scripts/course.gd`: level construction and moving platforms.
+- `Godot/scripts/level_catalog.gd`: campaign names, difficulty and district themes.
+- `Godot/tests/Run-Tests.ps1`: automated physics/flow checks at simulated
+  30, 60 and 144 FPS, with 60 Hz physics.
+- `Docs/Godot_Migration.md`: setup, tuning, profiling and known limitations.
+- `Docs/Godot_Course_Expansion.md`: six-level expansion and verification details.
+- `Docs/Godot/`: screenshots from the native Godot renderer.
+- `Docs/Unity_Cleanup.md`: removed legacy files and temporary recovery details.
 
-1. Open the project in Unity Hub.
-2. Let Unity finish importing the project.
-3. If Unity asks for TextMeshPro essentials, choose `Import TMP Essentials`.
-4. Open `Assets/Scenes/SampleScene.unity`.
-5. Run `Tools > Parkour Game > Create Beginner Course`.
-6. Press Play.
+Run tests from PowerShell:
 
-If the course already exists but checkpoints, obstacle colliders, wall-runs, or level progression are not behaving correctly, run:
-
-```text
-Tools > Parkour Game > Repair Current Course Solids And Respawn
+```powershell
+& '.\Godot\tests\Run-Tests.ps1'
 ```
 
-Then save the scene with `Ctrl + S` and press Play again.
+On another computer, pass `-Godot 'C:\path\Godot_console.exe'`.
 
-## Important Project Files
+Settings and best times are stored in Godot's `user://fantastic_parkour.cfg`,
+outside the project. They are unaffected by project cleanup.
 
-- `Assets/Scripts/Player/PlayerMovement.cs`
-- `Assets/Scripts/Player/PlayerParkour.cs`
-- `Assets/Scripts/Player/FirstPersonBodyAnimator.cs`
-- `Assets/Scripts/Camera/FirstPersonCamera.cs`
-- `Assets/Scripts/Game/GameManager.cs`
-- `Assets/Scripts/Game/GameTimer.cs`
-- `Assets/Scripts/Game/RespawnManager.cs`
-- `Assets/Scripts/Level/Checkpoint.cs`
-- `Assets/Scripts/Level/CourseStart.cs`
-- `Assets/Scripts/Level/FinishArea.cs`
-- `Assets/Scripts/Level/FallResetZone.cs`
-- `Assets/Scripts/Level/FallRespawnSurface.cs`
-- `Assets/Scripts/Level/MovingPlatform.cs`
-- `Assets/Editor/ParkourCourseBuilder.cs`
-- `Docs/Unity_Parkour_Game_Setup.md`
-- `PARKOUR_QUICKSTART.md`
+Checkpoints are nonblocking sector markers by default. To deliberately enable
+checkpoint respawning, select the main scene root and change **Respawn Policy**
+from **Level Start** to **Last Checkpoint**.
 
-## Troubleshooting
-
-If obstacles can be walked through, make sure their colliders are not triggers and run the repair tool.
-
-If falling always respawns at the start, walk through a transparent checkpoint gate first, then test falling again. The repair tool also refreshes checkpoint order and spawn positions.
-
-If the Next Level button does not appear, run the repair tool and confirm the scene contains `Level 2 Start Platform` and `Level 3 Start Platform`.
-
-If the Tools menu is missing, wait for Unity scripts to compile and check the Console for the first red error.
+The Godot `.godot/` folder is a generated, Git-ignored import cache. Keep the
+portable engine in `D:\Pakor Game\.tools\godot` when using the local launchers.
