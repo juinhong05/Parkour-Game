@@ -28,8 +28,20 @@ var settings := {"sensitivity": 1.2, "fov": 78.0, "head_bob": true, "shake": tru
 var audio: AudioStreamPlayer
 var music: AudioStreamPlayer
 var tone_cache: Dictionary = {}
+var route_progress := 0
+var focus_muted := false
+var prior_mute := false
+var web_qa := false
+var qa_frames := 0
+var qa_start := 0
 
 func _ready() -> void:
+	if OS.has_feature("web"):
+		web_qa = str(JavaScriptBridge.get_interface("window").location.search) == "?qa"
+		get_viewport().scaling_3d_scale = 0.80
+		get_viewport().msaa_3d = Viewport.MSAA_DISABLED
+	get_window().focus_exited.connect(on_focus_lost)
+	get_window().focus_entered.connect(on_focus_returned)
 	configure_inputs()
 	load_save()
 	make_environment()
@@ -51,6 +63,25 @@ func _ready() -> void:
 		call_deferred("capture")
 	if "--benchmark" in OS.get_cmdline_user_args():
 		call_deferred("benchmark")
+	if "--record-run" in OS.get_cmdline_user_args():
+		call_deferred("record_run")
+
+func on_focus_lost() -> void:
+	if not focus_muted:
+		prior_mute = AudioServer.is_bus_mute(0)
+		focus_muted = true
+		AudioServer.set_bus_mute(0, true)
+	if state == PLAYING:
+		pause_menu()
+
+func on_focus_returned() -> void:
+	if focus_muted and state != PAUSED:
+		restore_audio()
+
+func restore_audio() -> void:
+	if focus_muted:
+		AudioServer.set_bus_mute(0, prior_mute)
+		focus_muted = false
 
 func configure_inputs() -> void:
 	var actions := {"forward": KEY_W, "back": KEY_S, "left": KEY_A, "right": KEY_D, "jump": KEY_SPACE, "sprint": KEY_SHIFT, "crouch": KEY_CTRL, "pause": KEY_ESCAPE}
@@ -123,11 +154,23 @@ func make_ui() -> void:
 	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	margin.add_child(column)
 	hud = Label.new()
-	hud.add_theme_color_override("font_color", Color("142e39"))
-	hud.add_theme_font_size_override("font_size", 23)
+	hud.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	var strip := StyleBoxFlat.new()
+	strip.bg_color = Color("102930ed")
+	strip.border_width_left = 4
+	strip.border_color = Color("77e2c4")
+	strip.content_margin_left = 14
+	strip.content_margin_right = 14
+	strip.content_margin_top = 6
+	strip.content_margin_bottom = 6
+	hud.add_theme_stylebox_override("normal", strip)
+	hud.add_theme_color_override("font_color", Color("effaf7"))
+	hud.add_theme_font_size_override("font_size", 19)
 	column.add_child(hud)
 	notification = Label.new()
 	notification.add_theme_color_override("font_color", Color("174550"))
+	notification.add_theme_color_override("font_outline_color", Color("f3fffb"))
+	notification.add_theme_constant_override("outline_size", 4)
 	column.add_child(notification)
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -190,6 +233,8 @@ func focus_button(control: Button) -> void:
 		control.grab_focus()
 
 func main_menu() -> void:
+	if get_window().has_focus():
+		restore_audio()
 	state = MENU
 	player.global_position = Vector3(12, 12, 10)
 	player.camera.look_at(Vector3(0, 0, -28))
@@ -200,7 +245,8 @@ func main_menu() -> void:
 	button("Levels", level_menu)
 	button("Skin", skin_menu)
 	button("Settings", settings_menu)
-	button("Quit", func(): get_tree().quit())
+	if not OS.has_feature("web"):
+		button("Quit", func(): get_tree().quit())
 
 func level_menu() -> void:
 	clear_menu("Choose your route")
@@ -297,6 +343,7 @@ func pause_menu() -> void:
 func resume() -> void:
 	if state != PAUSED:
 		return
+	restore_audio()
 	state = PLAYING
 	menu.hide()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -317,6 +364,8 @@ func load_level(index: int) -> void:
 	reached.clear()
 
 func start_level(index: int) -> void:
+	restore_audio()
+	route_progress = 0
 	load_level(index)
 	for mesh in player.hands + player.legs:
 		mesh.show()
@@ -328,6 +377,9 @@ func start_level(index: int) -> void:
 	menu.hide()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	notify("LEVEL %d / %s" % [level + 1, Catalog.LEVELS[level].district])
+	if index == 0:
+		notify("WASD  Move     Shift  Sprint     Space  Jump / Vault     Ctrl  Slide")
+		notification_time = 7.0
 
 func fall() -> void:
 	if state != PLAYING or not fall_ready:
@@ -336,6 +388,8 @@ func fall() -> void:
 	lives -= 1
 	tone(65, 0.25)
 	player.reset_at(respawn_point if respawn_policy == 1 else course.spawn)
+	if respawn_policy == 0:
+		route_progress = 0
 	if lives <= 0:
 		state = OUT_OF_LIVES
 		clear_menu("Out of lives", "A fresh run starts with three lives.")
@@ -374,7 +428,7 @@ func _process(delta: float) -> void:
 		music.volume_db = linear_to_db(maxf(0.0001, float(settings.music) * (0.22 if state == PLAYING else 0.12)))
 	hud.visible = state == PLAYING or state == PAUSED
 	prompt.visible = state == PLAYING
-	hud.text = "FANTASTIC PARKOUR     %02d / %02d     %s     %s" % [level + 1, Catalog.LEVELS.size(), time_text(elapsed), "● ".repeat(lives) + "○ ".repeat(3 - lives)]
+	hud.text = "FANTASTIC PARKOUR     %02d / %02d     %s     LIVES %d/3" % [level + 1, Catalog.LEVELS.size(), time_text(elapsed), lives]
 	prompt.text = "SPACE  " + str(player.candidate.action) if not player.candidate.is_empty() and not player.traversing else ""
 	notification_time = maxf(0, notification_time - delta)
 	notification.visible = notification_time > 0 and state == PLAYING
@@ -385,6 +439,17 @@ func _process(delta: float) -> void:
 	if timer_started:
 		elapsed += delta
 	world_time += delta
+	if web_qa:
+		if qa_frames == 0:
+			qa_start = Time.get_ticks_msec()
+		qa_frames += 1
+		var interval := Time.get_ticks_msec() - qa_start
+		if interval >= 3000:
+			print("PLAYING FPS: %.1f" % (qa_frames * 1000.0 / interval))
+			qa_frames = 0
+	if route_progress < course.route.size() and player.position.distance_to(course.route[route_progress].position) < 4.0:
+		route_progress += 1
+	hud.text += "     ROOFS  %02d/%02d" % [route_progress, course.route.size()]
 	for i in range(course.checkpoints.size()):
 		if not reached.has(i) and player.global_position.distance_to(course.checkpoints[i]) < 2.6:
 			reached[i] = true
@@ -409,6 +474,8 @@ func time_text(value: float) -> String:
 	return "%02d:%05.2f" % [int(value) / 60, fmod(value, 60)]
 
 func save() -> void:
+	if "--record-run" in OS.get_cmdline_user_args():
+		return
 	if "--self-test" in OS.get_cmdline_user_args() or "--capture" in OS.get_cmdline_user_args():
 		return
 	var file := ConfigFile.new()
@@ -508,6 +575,15 @@ func dust(pos: Vector3) -> void:
 
 func self_test() -> void:
 	await get_tree().physics_frame
+	start_level(0)
+	var was_muted := AudioServer.is_bus_mute(0)
+	on_focus_lost()
+	on_focus_lost()
+	assert(state == PAUSED and AudioServer.is_bus_mute(0))
+	on_focus_returned()
+	assert(state == PAUSED and AudioServer.is_bus_mute(0))
+	resume()
+	assert(state == PLAYING and AudioServer.is_bus_mute(0) == was_muted)
 	var migrated := Catalog.restore_records([41.5, 62.0, 85.25])
 	assert(migrated.size() == Catalog.LEVELS.size() and migrated.slice(0, 3) == [41.5, 62.0, 85.25])
 	assert(migrated[3] == -1.0 and migrated[5] == -1.0)
@@ -632,6 +708,41 @@ func self_test() -> void:
 func physics_frames(count: int) -> void:
 	for i in range(count):
 		await get_tree().physics_frame
+
+# Press ordinary gameplay actions for a continuous, reproducible native capture.
+func record_run() -> void:
+	start_level(0)
+	var target := 0
+	Input.action_press("forward")
+	Input.action_press("sprint")
+	for tick in range(1000):
+		await get_tree().physics_frame
+		if state != PLAYING:
+			break
+		Input.action_release("jump")
+		player.pitch = -0.12
+		player.head.rotation.x = player.pitch
+		var aim: Vector3 = course.route[target].position
+		if target % 7 == 4 or target % 4 == 0:
+			aim.x -= 2.58
+		var delta_z: float = player.position.z - aim.z
+		if delta_z < -0.8:
+			target = mini(target + 1, course.route.size() - 1)
+		var direction: Vector3 = aim - player.position
+		if delta_z > 0.3:
+			player.rotation.y = lerp_angle(player.rotation.y, atan2(-direction.x, -direction.z), 0.1)
+		if player.is_on_floor() and ((delta_z > 4.8 and delta_z < 5.6) or not player.candidate.is_empty()):
+			Input.action_press("jump")
+		if player.position.z > 2.5 and tick > 80:
+			target = 0
+		Input.action_release("crouch")
+		if target == 2 and delta_z < 2.1:
+			Input.action_press("crouch")
+	Input.action_release("forward")
+	Input.action_release("sprint")
+	Input.action_release("jump")
+	Input.action_release("crouch")
+	get_tree().quit()
 
 func validate_route() -> void:
 	var previous: Dictionary = {}
