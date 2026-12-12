@@ -9,8 +9,8 @@ a keyboard and mouse. No touch support or mobile performance claim.
 Guest gameplay has no external SDK dependency, login, ads, or outbound links.
 Focus loss pauses active play and mutes the master bus; returning to a paused
 run requires Resume. The loader reports download progress and offers Retry on
-startup error. Browser rendering uses 80% internal 3D resolution; UI stays at
-canvas resolution.
+startup error. Performance, Balanced (default) and High use 65%, 80% and
+100% internal browser 3D resolution respectively. UI stays at canvas resolution.
 
 ## Before submission
 
@@ -29,11 +29,12 @@ canvas resolution.
 ## Local checks
 
 The final guest build loaded in a local sandboxed Chrome iframe at 960x540.
-Play, forward movement and the focus-loss pause panel were exercised. Two
-three-second game loop samples during one short run reported 83.0 and 92.3 FPS.
-These are not full-course benchmarks or Y8-hosted test results. Audio mute
-state and explicit resume were checked in the native regression suite, not by
-listening to iframe output. Six-level regression tests ran at simulated 30,
+Play, forward movement, focus-loss pause and Resume were exercised. The
+browser confirmed pointer lock after Resume. Two uninterrupted three-second
+game loop samples reported 89.2 and 109.8 FPS. These are not full-course
+benchmarks or Y8-hosted results. Audio mute state was checked in the native
+regression suite, not by listening to iframe output. Six-level regression
+tests ran at simulated 30,
 60 and 144 FPS. Gameplay video: continuous native engine recording, 1280x720,
 30 FPS, 16 seconds, H.264 MP4. All five images were checked for exact dimensions.
 
@@ -42,8 +43,9 @@ listening to iframe output. Six-level regression tests ran at simulated 30,
 Use Godot 4.7.2 with its matching single-threaded web release template.
 Godot/export_presets.cfg points to the local template in the workspace's
 .tools directory; on another machine select your matching installed template.
-Export the Y8 Web preset and zip its runtime files, without a containing
-folder. The template loader is in Godot/web/shell.html.
+Run `.\Build-Web.ps1` from the repository root to export the Y8 Web preset,
+check the fresh runtime files and replace the guest ZIP. The template loader
+is in Godot/web/shell.html. Media is maintained separately.
 
 Official references: https://developer.y8.com/ ,
 https://docs.y8.com/studio/game-requirements/ ,

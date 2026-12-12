@@ -115,6 +115,7 @@ func reset_at(point: Vector3) -> void:
 	pitch = 0.0
 	head.rotation = Vector3.ZERO
 	camera.rotation = Vector3.ZERO
+	camera.fov = float(game.settings.fov)
 	head.position.y = 1.62
 	velocity = Vector3.ZERO
 	coyote = 0.0
@@ -131,6 +132,10 @@ func reset_at(point: Vector3) -> void:
 	step_distance = 0.0
 	wall_normal = Vector3.ZERO
 	camera.position = Vector3.ZERO
+	bob_time = 0.0
+	slide_speed = 0.0
+	traversal_velocity = Vector3.ZERO
+	traversal_time = 0.0
 	# Clear the engine's previous moving-platform contact on the next physics tick.
 	reset_pending = true
 	reset_physics_interpolation()
@@ -155,7 +160,7 @@ func route_point(start: Vector3, target: Vector3, lift: float, t: float) -> Vect
 
 func detect_traversal() -> void:
 	candidate.clear()
-	if not is_on_floor() or slide_time > 0:
+	if not is_on_floor() or slide_time > 0 or not is_equal_approx(capsule.height, HEIGHT):
 		return
 	var forward := -global_basis.z
 	var front := ray(global_position + Vector3.UP * 0.65, global_position + Vector3.UP * 0.65 + forward * 1.2)
@@ -165,7 +170,7 @@ func detect_traversal() -> void:
 		return
 	var probe: Vector3 = front.position + forward * 0.5 + Vector3.UP * 2.2
 	var top := ray(probe, probe - Vector3.UP * 2.5)
-	if top.is_empty() or top.normal.y < 0.8:
+	if top.is_empty() or top.normal.y < 0.8 or top.collider != front.collider:
 		return
 	var rise: float = top.position.y - global_position.y
 	if rise < 0.35 or rise > 2.0:
@@ -174,7 +179,7 @@ func detect_traversal() -> void:
 	var action := "Mantle"
 	if rise < 1.1:
 		var landing := ray(top.position + forward * 1.15 + Vector3.UP, top.position + forward * 1.15 - Vector3.UP * 2)
-		if not landing.is_empty():
+		if not landing.is_empty() and landing.normal.y >= 0.8 and not landing.collider is AnimatableBody3D:
 			target = landing.position + Vector3.UP * 0.05
 			action = "Vault"
 	var lift: float = maxf(top.position.y, target.y) + 0.1
@@ -229,7 +234,7 @@ func _physics_process(delta: float) -> void:
 	var height := CROUCH_HEIGHT if crouched or slide_time > 0 or not clear_at(global_position) else HEIGHT
 	capsule.height = move_toward(capsule.height, height, delta * 5)
 	shape.position.y = capsule.height / 2
-	var sprinting := Input.is_action_pressed("sprint") and height == HEIGHT
+	var sprinting := Input.is_action_pressed("sprint") and height == HEIGHT and input.length_squared() > 0.01
 	var speed := 8.2 if sprinting else 5.2
 	if height < HEIGHT:
 		speed = 2.8
@@ -242,8 +247,9 @@ func _physics_process(delta: float) -> void:
 	var acceleration := 28.0 if grounded else 7.0
 	if not grounded and input == Vector2.ZERO:
 		acceleration = 0.0
-	velocity.x = move_toward(velocity.x, desired.x, acceleration * delta)
-	velocity.z = move_toward(velocity.z, desired.z, acceleration * delta)
+	var planar := Vector3(velocity.x, 0, velocity.z).move_toward(desired, acceleration * delta)
+	velocity.x = planar.x
+	velocity.z = planar.z
 	velocity.y = maxf(velocity.y - GRAVITY * delta, -40)
 	detect_traversal()
 	if jump_buffer > 0 and not candidate.is_empty():
@@ -285,7 +291,8 @@ func _physics_process(delta: float) -> void:
 		landing_kick = minf(absf(impact) * 0.007, 0.12)
 		game.tone(75, 0.14)
 		game.dust(global_position)
-	step_distance += Vector2(velocity.x, velocity.z).length() * delta
+	if is_on_floor() and slide_time <= 0:
+		step_distance += Vector2(velocity.x, velocity.z).length() * delta
 	if is_on_floor() and step_distance > 2.2 and slide_time <= 0:
 		step_distance = 0
 		game.tone(randf_range(90, 140), 0.055, 0.12)
@@ -302,11 +309,15 @@ func animate(delta: float, sprinting: bool) -> void:
 	camera.fov = lerpf(camera.fov, float(game.settings.fov) + (5.0 if sprinting and not reduced else 0), 1 - exp(-8 * delta))
 	var roll := wall_normal.dot(global_basis.x) * 0.08 if not reduced else 0.0
 	camera.rotation.z = lerpf(camera.rotation.z, roll, 1 - exp(-10 * delta))
-	var hit := ray(camera.global_position, camera.global_position - global_basis.z * 0.9)
-	var retract := 0.0 if hit.is_empty() else 0.3
 	for i in range(2):
 		var side := -1.0 if i == 0 else 1.0
 		var swing := sin(bob_time + i * PI) * minf(speed / 8.2, 1) if is_on_floor() else 0.0
-		hands[i].position = Vector3(side * 0.25, -0.29 + swing * 0.025 + (0.12 if traversing else 0), -0.38 + retract * 0.4)
+		var airborne := 0.0 if is_on_floor() else 0.04
+		var pose := Vector3(side * 0.25, -0.29 + swing * 0.025 + (0.12 if traversing else airborne), -0.38 - swing * 0.045)
+		var reach := camera.to_global(pose + Vector3(side * 0.06, 0, -0.24))
+		var hit := ray(camera.global_position, reach)
+		var fraction := 1.0 if hit.is_empty() else clampf(camera.global_position.distance_to(hit.position) / camera.global_position.distance_to(reach) - 0.08, 0.15, 1.0)
+		hands[i].position = pose * fraction
+		hands[i].scale = Vector3.ONE * fraction
 		legs[i].rotation.x = swing * 0.35 + (0.5 if slide_time > 0 else 0.0)
 		legs[i].position.y = capsule.height * 0.25

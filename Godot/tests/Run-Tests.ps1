@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 $project = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 if (-not (Test-Path -LiteralPath $Godot)) { throw 'Pass -Godot with the path to a Godot 4.7.2 console executable.' }
 foreach ($fps in @(30, 60, 144)) {
-    $output = & $Godot --headless --fixed-fps $fps --path $project --quit-after 5000 -- --self-test 2>&1
+    $output = & $Godot --headless --fixed-fps $fps --path $project --quit-after 7000 res://tests/studio.tscn -- --self-test 2>&1
     $exitCode = $LASTEXITCODE
     $text = $output -join "`n"
     Write-Output $text

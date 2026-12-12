@@ -107,10 +107,10 @@ Run from PowerShell:
 
 On another computer, pass `-Godot 'C:\path\Godot_console.exe'`.
 The wrapper requires the PASS marker and rejects script errors, not just a zero
-engine exit code. For rendering checks, pass `-- --capture`, optionally
+engine exit code. For rendering checks, pass `res://tests/studio.tscn -- --capture`, optionally
 `--gameplay`, `--settings`, `--skin`, `--hd` or `--wide` after the engine/project
 arguments. Screenshots are written under `Docs/Godot/`. For a repeatable stationary
-Level 1 sample, use `-- --benchmark`.
+Level 1 sample, use `res://tests/studio.tscn -- --benchmark`.
 
 ## Profiling
 

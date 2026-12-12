@@ -31,8 +31,10 @@ Godot's Remote scene tree shows the generated player, course, camera and UI.
   life; duplicate callbacks are ignored until safely grounded again.
 - Out-of-lives Restart/Main Menu, immediate Next Level, timer, per-level best
   times, level selection, persistent skins with a live 3D preview, and pause.
+- Live course previews, district lighting, route progress and contextual
+  traversal prompts. Progress advances on landing, not when flying past a roof.
 - Mouse sensitivity, FOV, invert Y, head bob, landing shake, reduced motion,
-  fullscreen, and separate effects/music volume settings.
+  desktop fullscreen, three graphics presets and separate effects/music volume.
 - Original synthesized effects/music, landing particles and batched scenery.
 
 | Input | Action |
@@ -47,12 +49,17 @@ Godot's Remote scene tree shows the generated player, course, camera and UI.
 
 - `Godot/project.godot`: engine project configuration.
 - `Godot/scenes/main.tscn`: startup scene.
-- `Godot/scripts/game.gd`: game state, menus, timer, lives, save data and sound.
+- `Godot/scripts/game.gd`: session state, level changes, timer, lives and saves.
+- `Godot/scripts/interface.gd`: menus, HUD, controls, previews and notifications.
+- `Godot/scripts/soundtrack.gd`: procedural music and cached sound effects.
 - `Godot/scripts/runner.gd`: player physics, traversal, first-person body/camera.
 - `Godot/scripts/course.gd`: level construction and moving platforms.
 - `Godot/scripts/level_catalog.gd`: campaign names, difficulty and district themes.
 - `Godot/tests/Run-Tests.ps1`: automated physics/flow checks at simulated
   30, 60 and 144 FPS, with 60 Hz physics.
+- `Godot/tests/studio.tscn`: development-only tests, benchmarks and capture.
+  The studio uses defaults and never reads or writes your game save.
+- `Build-Web.ps1`: rebuilds and checks the [guest web package](Release/Y8/README.md).
 - `Docs/Godot_Migration.md`: setup, tuning, profiling and known limitations.
 - `Docs/Godot_Course_Expansion.md`: six-level expansion and verification details.
 - `Docs/Godot/`: screenshots from the native Godot renderer.
@@ -62,6 +69,12 @@ Run tests from PowerShell:
 
 ```powershell
 & '.\Godot\tests\Run-Tests.ps1'
+```
+
+Build the desktop-browser preview with the local web export template:
+
+```powershell
+& '.\Build-Web.ps1'
 ```
 
 On another computer, pass `-Godot 'C:\path\Godot_console.exe'`.

@@ -82,6 +82,6 @@ Double-click `D:\Pakor Game\Play Fantastic Parkour.cmd`, choose **Levels**, and
 select a district. The existing editor shortcut still opens this project; press
 F5 to generate the world. No manual scene or Inspector setup is required.
 
-For reproducible captures, append `-- --capture --overview --level=4 --hd` to the
+For reproducible captures, append `res://tests/studio.tscn -- --capture --overview --level=4 --hd` to the
 Godot executable/project arguments. `--gameplay` captures the starting view,
 `--levels` captures level selection, and `--wide` requests a 2560x1080 viewport.
