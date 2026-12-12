@@ -95,6 +95,7 @@ func draw_shell() -> void:
 		menu.draw_colored_polygon(PackedVector2Array([p, p + Vector2(9,0), p + Vector2(-2,22), p + Vector2(-11,22)]), LIME)
 
 func setup_hud() -> void:
+	race.mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_DISABLED
 	var margin := MarginContainer.new()
 	race.add_child(margin)
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)

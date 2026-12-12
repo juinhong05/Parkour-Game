@@ -16,9 +16,40 @@ func _ready() -> void:
 			return
 	call_deferred("self_test")
 
+func has_mouse_capture() -> bool:
+	# The headless display has no system pointer. Windowed runs use real capture.
+	return state == PLAYING if DisplayServer.get_name() == "headless" else super()
+
+func check_mouse_look() -> void:
+	# Route motion through the real viewport with the full HUD in front.
+	var event := InputEventMouseMotion.new()
+	event.position = get_viewport().get_visible_rect().get_center()
+	event.relative = Vector2(50, -25)
+	event.screen_relative = event.relative
+	var before: Vector3 = -player.camera.global_basis.z
+	get_viewport().push_input(event, true)
+	var after: Vector3 = -player.camera.global_basis.z
+	assert(after.x > before.x and after.y > before.y, "Moving right/up must turn the view right/up through the HUD")
+	pause_menu()
+	get_viewport().push_input(event, true)
+	assert(after.is_equal_approx(-player.camera.global_basis.z), "Paused mouse motion must not rotate the camera")
+	resume()
+	event.relative = -event.relative
+	event.screen_relative = event.relative
+	get_viewport().push_input(event, true)
+	assert(before.is_equal_approx(-player.camera.global_basis.z), "Mouse look must work after Resume")
+	settings.invert_y = true
+	get_viewport().push_input(event, true)
+	assert(player.pitch > 0.0, "Inverted vertical motion must reverse pitch")
+	settings.invert_y = false
+	player.reset_at(course.spawn)
+	print("Mouse look passed: HUD, pause, resume, invert Y; display: ", DisplayServer.get_name())
+
 func self_test() -> void:
 	await get_tree().physics_frame
 	start_level(0)
+	await get_tree().process_frame
+	check_mouse_look()
 	var was_muted := AudioServer.is_bus_mute(0)
 	on_focus_lost()
 	on_focus_lost()

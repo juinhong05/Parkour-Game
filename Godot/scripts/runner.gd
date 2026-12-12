@@ -101,12 +101,18 @@ func part(size: Vector3, material: Material) -> MeshInstance3D:
 	mesh.material_override = material
 	return mesh
 
-func _unhandled_input(event: InputEvent) -> void:
+# Read motion before GUI dispatch: the HUD covers the captured cursor's center.
+func _input(event: InputEvent) -> void:
 	if game.state != game.PLAYING:
 		return
-	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		rotate_y(-event.relative.x * float(game.settings.sensitivity) * 0.002)
-		pitch = clampf(pitch - event.relative.y * float(game.settings.sensitivity) * 0.002 * (-1.0 if game.settings.invert_y else 1.0), -1.35, 1.35)
+	if not game.has_mouse_capture():
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		return
+	if event is InputEventMouseMotion:
+		var motion: Vector2 = event.screen_relative * float(game.settings.sensitivity) * 0.002
+		rotate_y(-motion.x)
+		pitch = clampf(pitch + (motion.y if game.settings.invert_y else -motion.y), -1.35, 1.35)
 		head.rotation.x = pitch
 
 func reset_at(point: Vector3) -> void:

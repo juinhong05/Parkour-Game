@@ -71,6 +71,9 @@ func set_state(next: int) -> void:
 	if running or (state == MENU and get_window().has_focus()):
 		restore_audio()
 
+func has_mouse_capture() -> bool:
+	return Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+
 func on_focus_lost() -> void:
 	if not focus_muted:
 		prior_mute = AudioServer.is_bus_mute(0)
